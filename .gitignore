@@ -1,0 +1,14 @@
+# local environment
+.venv/
+__pycache__/
+*.py[cod]
+.env
+
+# runtime habit memory (created on first click)
+user_prefs.json
+user_prefs.corrupt.json
+user_prefs.tmp
+
+# OS noise
+.DS_Store
+Thumbs.db

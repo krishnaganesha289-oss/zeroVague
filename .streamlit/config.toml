@@ -1,0 +1,30 @@
+# zeroVague — ChatGPT-inspired dark theme.
+# Minimal surfaces, neutral grays, white as the only accent.
+# `font = "sans serif"` resolves to Streamlit's sans-serif stack (Streamlit
+# normalises spaces to hyphens internally), which keeps the UI system-like.
+
+[theme]
+base = "dark"
+primaryColor = "#FFFFFF"
+backgroundColor = "#212121"
+secondaryBackgroundColor = "#2F2F2F"
+textColor = "#ECECEC"
+linkColor = "#7AA7FF"
+borderColor = "#3F3F3F"
+codeBackgroundColor = "#2A2A2A"
+codeTextColor = "#ECECEC"
+showWidgetBorder = true
+font = "sans serif"
+codeFont = "monospace"
+baseRadius = "10px"
+buttonRadius = "10px"
+
+[theme.sidebar]
+backgroundColor = "#171717"
+secondaryBackgroundColor = "#2F2F2F"
+textColor = "#ECECEC"
+borderColor = "#333333"
+primaryColor = "#FFFFFF"
+
+[browser]
+gatherUsageStats = false
