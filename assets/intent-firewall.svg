@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" fill="none">
+  <defs>
+    <linearGradient id="backdrop" x1="120" y1="45" x2="870" y2="620" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#111A31"/>
+      <stop offset=".58" stop-color="#12192D"/>
+      <stop offset="1" stop-color="#0B1020"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(266 0 0 238 650 316)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8B5CF6" stop-opacity=".26"/>
+      <stop offset=".68" stop-color="#38BDF8" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#0B1020" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orb" x1="440" y1="138" x2="742" y2="487" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A78BFA" stop-opacity=".26"/>
+      <stop offset=".52" stop-color="#38BDF8" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#151F35" stop-opacity=".06"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="576" y1="324" x2="710" y2="487" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <filter id="blur" x="290" y="46" width="600" height="552" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+    <filter id="softGlow" x="524" y="284" width="240" height="250" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+  <rect width="960" height="640" rx="28" fill="url(#backdrop)"/>
+  <rect width="960" height="640" rx="28" fill="url(#glow)"/>
+  <ellipse cx="631" cy="319" fill="#8064E9" fill-opacity=".12" filter="url(#blur)" rx="214" ry="190"/>
+  <path d="M0 520C142 454 218 535 332 479c117-58 163-54 273-10 115 45 226-34 355-85v256H0V520Z" fill="#0B1020" fill-opacity=".5"/>
+  <g stroke="#6978B5" stroke-opacity=".22">
+    <path d="M0 112h960M0 184h960M0 256h960M0 328h960M0 400h960M0 472h960M0 544h960"/>
+    <path d="M96 0v640M192 0v640M288 0v640M384 0v640M480 0v640M576 0v640M672 0v640M768 0v640M864 0v640"/>
+  </g>
+  <g opacity=".8">
+    <circle cx="602" cy="305" r="168" fill="url(#orb)" stroke="#A78BFA" stroke-opacity=".32"/>
+    <circle cx="602" cy="305" r="139" stroke="#A5B4FC" stroke-opacity=".22"/>
+    <ellipse cx="602" cy="305" rx="82" ry="168" stroke="#67D2F2" stroke-opacity=".28"/>
+    <ellipse cx="602" cy="305" rx="139" ry="62" transform="rotate(-27 602 305)" stroke="#A78BFA" stroke-opacity=".28"/>
+    <ellipse cx="602" cy="305" rx="139" ry="62" transform="rotate(27 602 305)" stroke="#38BDF8" stroke-opacity=".24"/>
+  </g>
+  <g stroke="#8CB4F5" stroke-opacity=".67" stroke-width="1.5">
+    <path d="m493 233 55-52 78 19 52 54-22 72-68 31-87-26-42-55 34-43Z"/>
+    <path d="m548 181 5 78 73-59m0 0-22 157m22-157 52 54m0 0-66 44m66-44-22 72m-52 31-66 30m66-30 52 49m-118-79-53-12m53 12 68-31"/>
+    <path d="m460 276 88-17m73 98-30-157m-98 102 78 39m-78-39 21 69m99-38 44 41"/>
+  </g>
+  <g fill="#B5C9FF">
+    <circle cx="493" cy="233" r="4"/><circle cx="548" cy="181" r="4"/><circle cx="626" cy="200" r="4"/>
+    <circle cx="678" cy="254" r="4"/><circle cx="656" cy="326" r="4"/><circle cx="588" cy="357" r="4"/>
+    <circle cx="501" cy="331" r="4"/><circle cx="459" cy="276" r="4"/><circle cx="553" cy="259" r="4"/>
+    <circle cx="626" cy="200" r="3" fill="#67E8F9"/><circle cx="656" cy="326" r="3" fill="#C4B5FD"/>
+  </g>
+  <g opacity=".85">
+    <path d="M626 333 706 364v61c0 52-32 89-80 114-48-25-80-62-80-114v-61l80-31Z" fill="#10182A" fill-opacity=".78" stroke="url(#shield)" stroke-width="2"/>
+    <path d="M626 356 686 379v46c0 39-23 67-60 88-37-21-60-49-60-88v-46l60-23Z" fill="#1B2942" fill-opacity=".6" stroke="#A78BFA" stroke-opacity=".38"/>
+    <path d="m597 425 20 20 41-47" stroke="#D8CCFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+    <path d="m597 425 20 20 41-47" stroke="#67E8F9" stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".7" stroke-width="2"/>
+  </g>
+  <circle cx="626" cy="431" r="30" fill="#6D56CF" fill-opacity=".3" filter="url(#softGlow)"/>
+  <g fill="#C8D6F8" fill-opacity=".78">
+    <circle cx="367" cy="195" r="2"/><circle cx="422" cy="397" r="2"/><circle cx="802" cy="205" r="2"/>
+    <circle cx="783" cy="442" r="2"/><circle cx="353" cy="310" r="1.5"/><circle cx="841" cy="333" r="1.5"/>
+  </g>
+  <g font-family="Inter,Arial,sans-serif">
+    <text x="58" y="74" fill="#C4B5FD" font-size="12" font-weight="700" letter-spacing="3">INTENT FIREWALL</text>
+    <text x="58" y="102" fill="#CBD5E1" fill-opacity=".8" font-size="13" letter-spacing=".3">Human judgment. AI precision.</text>
+  </g>
+</svg>

@@ -1,0 +1,167 @@
+{
+  "users": {
+    "demo_user": {
+      "ambiguity_patterns": {
+        "change section": {
+          "counts": {
+            "interpretation_1": 1
+          },
+          "labels": {
+            "interpretation_1": "General Modification"
+          },
+          "total": 1
+        },
+        "section": {
+          "counts": {
+            "interpret_2": 2,
+            "interpret_1": 3
+          },
+          "labels": {
+            "interpret_2": "Change a section within a larger structure.",
+            "interpret_1": "Edit the text of a section."
+          },
+          "total": 5
+        },
+        "apple": {
+          "counts": {
+            "apple_company_1": 4,
+            "apple_fruit_1": 1,
+            "manual_clarification": 1
+          },
+          "labels": {
+            "apple_company_1": "Apple Inc. Request",
+            "apple_fruit_1": "Fruit Request",
+            "manual_clarification": "Manual clarification"
+          },
+          "total": 6
+        },
+        "jaguar": {
+          "counts": {
+            "manual_clarification": 1
+          },
+          "labels": {
+            "manual_clarification": "Manual clarification"
+          },
+          "total": 1
+        },
+        "nike": {
+          "counts": {
+            "nike_prices": 1
+          },
+          "labels": {
+            "nike_prices": "Price Inquiry"
+          },
+          "total": 1
+        },
+        "table": {
+          "counts": {
+            "manual_clarification": 2
+          },
+          "labels": {
+            "manual_clarification": "Manual clarification"
+          },
+          "total": 2
+        }
+      },
+      "history": [
+        {
+          "timestamp": "2026-11-27T10:20:10.901023+00:00",
+          "ambiguity_key": "change section",
+          "interpretation_id": "interpretation_1",
+          "label": "General Modification"
+        },
+        {
+          "timestamp": "2026-11-27T11:15:24.977508+00:00",
+          "ambiguity_key": "section",
+          "interpretation_id": "interpret_2",
+          "label": "Modify a part of a system or process."
+        },
+        {
+          "timestamp": "2026-11-27T11:25:43.653334+00:00",
+          "ambiguity_key": "section",
+          "interpretation_id": "interpret_2",
+          "label": "Change a section within a larger structure."
+        },
+        {
+          "timestamp": "2026-11-27T11:39:10.623596+00:00",
+          "ambiguity_key": "section",
+          "interpretation_id": "interpret_1",
+          "label": "Edit a defined section of text."
+        },
+        {
+          "timestamp": "2026-11-27T11:41:03.067736+00:00",
+          "ambiguity_key": "section",
+          "interpretation_id": "interpret_1",
+          "label": "Edit a defined section of text."
+        },
+        {
+          "timestamp": "2026-11-27T11:46:23.873804+00:00",
+          "ambiguity_key": "section",
+          "interpretation_id": "interpret_1",
+          "label": "Edit the text of a section."
+        },
+        {
+          "timestamp": "2026-11-27T12:49:32.071534+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "apple_company_1",
+          "label": "Apple Inc. Request"
+        },
+        {
+          "timestamp": "2026-11-27T12:55:16.769247+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "apple_company_1",
+          "label": "Apple Inc. Request"
+        },
+        {
+          "timestamp": "2026-11-27T13:11:19.833980+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "apple_company_1",
+          "label": "Apple Inc. Request"
+        },
+        {
+          "timestamp": "2026-11-27T13:33:17.381651+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "apple_fruit_1",
+          "label": "Fruit Request"
+        },
+        {
+          "timestamp": "2026-11-27T13:40:19.684300+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "manual_clarification",
+          "label": "Manual clarification"
+        },
+        {
+          "timestamp": "2026-11-27T13:43:59.294282+00:00",
+          "ambiguity_key": "jaguar",
+          "interpretation_id": "manual_clarification",
+          "label": "Manual clarification"
+        },
+        {
+          "timestamp": "2026-11-27T13:48:29.083203+00:00",
+          "ambiguity_key": "nike",
+          "interpretation_id": "nike_prices",
+          "label": "Price Inquiry"
+        },
+        {
+          "timestamp": "2026-11-27T13:51:08.624921+00:00",
+          "ambiguity_key": "apple",
+          "interpretation_id": "apple_company_1",
+          "label": "Apple Inc. Request"
+        },
+        {
+          "timestamp": "2026-11-27T13:54:23.524808+00:00",
+          "ambiguity_key": "table",
+          "interpretation_id": "manual_clarification",
+          "label": "Manual clarification"
+        },
+        {
+          "timestamp": "2026-11-27T13:56:50.795999+00:00",
+          "ambiguity_key": "table",
+          "interpretation_id": "manual_clarification",
+          "label": "Manual clarification"
+        }
+      ]
+    }
+  },
+  "updated_at": "2026-11-27T13:56:50.796010+00:00"
+}
