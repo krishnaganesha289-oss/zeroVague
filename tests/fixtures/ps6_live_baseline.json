@@ -1,0 +1,193 @@
+{
+  "engine_sha256_lf": "f87bf04c0a2056f8c2aabbd7814510a3842bb5ff3e835e50457f654fb077af6a",
+  "model": "gemma3:4b",
+  "base_url": "http://localhost:11434/v1",
+  "records": [
+    {
+      "prompt": "Change the section.",
+      "result": {
+        "is_ambiguous": true,
+        "original_prompt": "Change the section.",
+        "literal_meaning": "Modify the section.",
+        "confusing_words": [
+          "section"
+        ],
+        "interpretations": [
+          {
+            "id": "interpret_1",
+            "label": "Edit a defined section of text.",
+            "description": "The user wants to make changes to a specific part of a document or text.",
+            "rewritten_prompt": "Edit the specified section."
+          },
+          {
+            "id": "interpret_2",
+            "label": "Update a defined area within a larger system.",
+            "description": "The user intends to update a particular segment within a software or system configuration.",
+            "rewritten_prompt": "Update the designated section."
+          },
+          {
+            "id": "interpret_3",
+            "label": "Modify a part of a document or presentation.",
+            "description": "The user wants to alter a particular segment of a document or presentation.",
+            "rewritten_prompt": "Modify the specified section."
+          }
+        ],
+        "suggested_preference": null,
+        "error": null
+      }
+    },
+    {
+      "prompt": "Make it better.",
+      "result": {
+        "is_ambiguous": true,
+        "original_prompt": "Make it better.",
+        "literal_meaning": "Improve something.",
+        "confusing_words": [
+          "Make",
+          "Better"
+        ],
+        "interpretations": [
+          {
+            "id": "interpret_1",
+            "label": "General Enhancement",
+            "description": "The user wants to improve the quality or performance of something in a broad sense.",
+            "rewritten_prompt": "Improve the specified item or process."
+          },
+          {
+            "id": "interpret_2",
+            "label": "Optimization",
+            "description": "The user wants to optimize something for efficiency or effectiveness.",
+            "rewritten_prompt": "Optimize the specified item or process for improved efficiency."
+          },
+          {
+            "id": "interpret_3",
+            "label": "Refinement",
+            "description": "The user wants to refine something, making it more polished or detailed.",
+            "rewritten_prompt": "Refine the specified item or process to enhance its details."
+          }
+        ],
+        "suggested_preference": null,
+        "error": null
+      }
+    },
+    {
+      "prompt": "Jaguar.",
+      "result": {
+        "is_ambiguous": true,
+        "original_prompt": "Jaguar.",
+        "literal_meaning": "The word 'Jaguar'",
+        "confusing_words": [
+          "Jaguar"
+        ],
+        "interpretations": [
+          {
+            "id": "jaguar_animal",
+            "label": "Animal Identification",
+            "description": "The user wants information about the Jaguar (Panthera onca), a large cat species.",
+            "rewritten_prompt": "Tell me about Jaguars, including their habitat, diet, and conservation status."
+          },
+          {
+            "id": "jaguar_car",
+            "label": "Vehicle Identification",
+            "description": "The user is referring to the Jaguar brand of automobiles.",
+            "rewritten_prompt": "What models does Jaguar currently produce?"
+          },
+          {
+            "id": "jaguar_color",
+            "label": "Color Identification",
+            "description": "The user is asking about the color Jaguar, likely referring to the color name.",
+            "rewritten_prompt": "What is the color Jaguar?"
+          },
+          {
+            "id": "jaguar_mythology",
+            "label": "Mythological Reference",
+            "description": "The user is referencing the Jaguar in Mayan or Aztec mythology.",
+            "rewritten_prompt": "Describe the significance of the Jaguar in Mayan or Aztec mythology."
+          }
+        ],
+        "suggested_preference": null,
+        "error": null
+      }
+    },
+    {
+      "prompt": "Give priority to important customers.",
+      "result": {
+        "is_ambiguous": true,
+        "original_prompt": "Give priority to important customers.",
+        "literal_meaning": "Give priority to important customers.",
+        "confusing_words": [
+          "priority",
+          "important"
+        ],
+        "interpretations": [
+          {
+            "id": "interpretation_1",
+            "label": "Sales Ranking",
+            "description": "The user wants to prioritize customers based on their revenue contribution or sales value.",
+            "rewritten_prompt": "Rank customers by their total sales revenue, prioritizing those with the highest revenue."
+          },
+          {
+            "id": "interpretation_2",
+            "label": "Customer Lifetime Value",
+            "description": "The user wants to prioritize customers based on their predicted future value (customer lifetime value).",
+            "rewritten_prompt": "Identify and prioritize customers with the highest predicted customer lifetime value."
+          },
+          {
+            "id": "interpretation_3",
+            "label": "Strategic Importance",
+            "description": "The user wants to prioritize customers who are strategically important for the business (e.g., key accounts, influencers).",
+            "rewritten_prompt": "Prioritize customers identified as key accounts or strategic partners based on pre-defined criteria."
+          }
+        ],
+        "suggested_preference": null,
+        "error": null
+      }
+    },
+    {
+      "prompt": "Summarize this document in three bullet points.",
+      "result": {
+        "is_ambiguous": true,
+        "original_prompt": "Summarize this document in three bullet points.",
+        "literal_meaning": "Summarize the document in three bullet points.",
+        "confusing_words": [
+          "Summarize",
+          "document"
+        ],
+        "interpretations": [
+          {
+            "id": "summarize_three_bullet_points_1",
+            "label": "Basic Summary",
+            "description": "The user wants a concise summary of the document presented in three bullet points.",
+            "rewritten_prompt": "Summarize the document in three bullet points."
+          },
+          {
+            "id": "summarize_three_bullet_points_2",
+            "label": "Detailed Summary",
+            "description": "The user wants a more detailed summary, potentially extracting key information and presenting it in three bullet points.",
+            "rewritten_prompt": "Provide a detailed summary of the document in three bullet points."
+          },
+          {
+            "id": "summarize_three_bullet_points_3",
+            "label": "Concise Bullet Points",
+            "description": "The user wants a very brief summary, focusing on the core points and presenting them as three bullet points.",
+            "rewritten_prompt": "Create three bullet points summarizing the document's key information."
+          }
+        ],
+        "suggested_preference": null,
+        "error": null
+      }
+    },
+    {
+      "prompt": "Calculate the total available stock for SKU KB-204.",
+      "result": {
+        "is_ambiguous": false,
+        "original_prompt": "Calculate the total available stock for SKU KB-204.",
+        "literal_meaning": "Calculate the total available stock for SKU KB-204.",
+        "confusing_words": [],
+        "interpretations": [],
+        "suggested_preference": null,
+        "error": null
+      }
+    }
+  ]
+}

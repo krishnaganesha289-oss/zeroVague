@@ -21,7 +21,22 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from engine import AmbiguityFirewallEngine, Interpretation
+from inventory_intelligence import (
+    InventoryDecisionPack,
+    build_inventory_decision_pack,
+    validate_action_proposal,
+)
 from inventory_store import InventoryStore, InventoryStoreError, StaleProposalError
+from knowledge_intelligence import (
+    KnowledgeDecisionPack,
+    KnowledgeGenerationError,
+    KnowledgeSourceError,
+    SourceDocument,
+    build_knowledge_decision_pack,
+    knowledge_pack_to_markdown,
+    parse_source_bytes,
+    parse_source_document,
+)
 from wikimedia_images import search_wikimedia_images
 
 
@@ -109,6 +124,10 @@ def init_state() -> None:
         "mentor_images": None,
         "mentor_action_history": [],
         "mentor_knowledge_result": "",
+        "knowledge_pending_intent": None,
+        "knowledge_decision_pack": None,
+        "inventory_analysis_pending": None,
+        "inventory_analysis_pack": None,
         "inventory_pending": None,
         "inventory_flash": None,
         "inventory_registration_token": uuid.uuid4().hex,
@@ -1890,6 +1909,315 @@ def parse_knowledge_sections(markdown: str) -> list[tuple[str, str]]:
     return sections or [("Analysis", markdown.strip())]
 
 
+def run_knowledge_analysis(
+    engine: AmbiguityFirewallEngine,
+    pending: dict[str, Any],
+    confirmed_intent: str,
+) -> KnowledgeDecisionPack | None:
+    """Run application-level analysis after PS-6 has confirmed the intent."""
+
+    with st.spinner("Building the evidence-checked Knowledge Decision Pack..."):
+        try:
+            pack = build_knowledge_decision_pack(
+                engine,
+                confirmed_intent,
+                pending["documents"],
+                pending["sections"],
+            )
+        except (KnowledgeGenerationError, KnowledgeSourceError) as exc:
+            render_notice(str(exc), "error")
+            return None
+    pack.confirmed_intent = confirmed_intent
+    st.session_state.knowledge_decision_pack = pack
+    st.session_state.mentor_knowledge_result = (
+        pack.executive_summary or pack.raw_answer
+    )
+    st.session_state.knowledge_pending_intent = None
+    return pack
+
+
+def queue_knowledge_analysis(
+    engine: AmbiguityFirewallEngine,
+    connected: bool,
+    request: str,
+    documents: list[SourceDocument],
+    sections: list[str],
+) -> None:
+    """Send the PS-1 request through the original PS-6 checkpoint first."""
+
+    st.session_state.knowledge_decision_pack = None
+    st.session_state.knowledge_pending_intent = None
+    st.session_state.mentor_knowledge_result = ""
+
+    if not documents:
+        render_notice("Add at least one source document before requesting an analysis.", "error")
+        return
+    if not sections:
+        render_notice("Choose at least one analysis output.", "error")
+        return
+    if not request.strip():
+        render_notice("Describe what the knowledge workspace should do.", "error")
+        return
+    if not ensure_model_available(connected):
+        return
+
+    with st.spinner("PS-6 is checking the knowledge request for ambiguity..."):
+        result = engine.detect_ambiguity(
+            request.strip(),
+            user_id="mentor_knowledge_user",
+        )
+    if result.error:
+        render_notice(
+            f"PS-6 could not verify this request; no analysis was generated. {result.error}",
+            "error",
+        )
+        return
+
+    pending = {
+        "id": uuid.uuid4().hex[:10],
+        "request": request.strip(),
+        "documents": documents,
+        "sections": sections,
+        "result": result.to_dict(),
+    }
+    if result.is_ambiguous:
+        st.session_state.knowledge_pending_intent = pending
+        return
+
+    pending["clarified"] = True
+    run_knowledge_analysis(engine, pending, request.strip())
+
+
+def render_knowledge_intent_review(
+    engine: AmbiguityFirewallEngine,
+    connected: bool,
+) -> None:
+    pending = st.session_state.knowledge_pending_intent
+    if not pending:
+        return
+
+    result = pending["result"]
+    st.markdown(
+        '<div class="ambiguity-banner"><span class="notice-icon">!</span>'
+        '<div><b>PS-6 intent checkpoint</b>'
+        '<p>The knowledge request is paused. No analysis has been generated yet.</p>'
+        "</div></div>",
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True):
+        st.markdown("**Original request**")
+        st.markdown(
+            f'<div class="request-preview">{html.escape(pending["request"])}</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("**Literal interpretation**")
+        st.write(result.get("literal_meaning", "Not available."))
+        confusing_words = result.get("confusing_words", [])
+        if confusing_words:
+            chips = "".join(
+                f'<span class="concept-chip">{html.escape(str(word))}</span>'
+                for word in confusing_words
+            )
+            st.markdown(f'<div class="chip-row">{chips}</div>', unsafe_allow_html=True)
+
+        suggestion = result.get("suggested_preference")
+        if suggestion:
+            st.info(
+                "Preference memory suggests "
+                f"“{suggestion.get('label', 'a previous choice')}” "
+                f"({suggestion.get('reason', 'past choices')}). "
+                "This is only a hint; it never replaces your confirmation."
+            )
+
+        interpretations = [
+            Interpretation(**item) for item in result.get("interpretations", [])
+        ]
+        interp_by_id = {item.id: item for item in interpretations}
+        if interpretations:
+            mode = st.radio(
+                "How would you like to clarify?",
+                ("Choose a possible meaning", "Explain it manually"),
+                horizontal=True,
+                key=f"knowledge_mode_{pending['id']}",
+            )
+        else:
+            mode = "Explain it manually"
+            st.caption("No interpretations were returned. A manual clarification is available.")
+
+        if mode == "Choose a possible meaning" and interpretations:
+            selected_id = st.radio(
+                "Choose the intended meaning",
+                options=[item.id for item in interpretations],
+                format_func=lambda option_id: interp_by_id[option_id].label,
+                index=None,
+                key=f"knowledge_interpretation_{pending['id']}",
+            )
+            if selected_id:
+                st.caption(interp_by_id[selected_id].description)
+            clarification = st.text_area(
+                "Add the missing details",
+                key=f"knowledge_details_{pending['id']}",
+                placeholder="Specify the audience, scope, or outcome you intended.",
+            )
+        else:
+            selected_id = None
+            clarification = st.text_area(
+                "Your intended meaning",
+                key=f"knowledge_manual_{pending['id']}",
+                placeholder="Explain what you meant, including any important constraints.",
+            )
+
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
+            confirm = st.button(
+                "Confirm intent and analyze",
+                type="primary",
+                width="stretch",
+                key=f"knowledge_confirm_{pending['id']}",
+            )
+        with cancel_col:
+            cancel = st.button(
+                "Cancel request",
+                width="stretch",
+                key=f"knowledge_cancel_{pending['id']}",
+            )
+
+        if cancel:
+            st.session_state.knowledge_pending_intent = None
+            render_notice("Knowledge request cancelled. No analysis was generated.", "warning")
+            st.rerun()
+
+        if confirm:
+            clarification = clarification.strip()
+            if not clarification:
+                render_notice("Provide the missing intent details before continuing.", "error")
+                return
+
+            selected = interp_by_id.get(selected_id) if selected_id else None
+            if selected_id and selected is None:
+                render_notice("That interpretation is no longer available.", "error")
+                return
+            if selected and check_interpretation_conflict(selected, clarification):
+                render_notice(
+                    "The clarification conflicts with the selected meaning. "
+                    "Choose another meaning or revise the details.",
+                    "error",
+                )
+                return
+            if not ensure_model_available(connected):
+                return
+
+            confirmed_intent = compose_confirmed_intent(
+                pending["request"],
+                clarification,
+                selected,
+            )
+            if run_knowledge_analysis(engine, pending, confirmed_intent) is not None:
+                st.rerun()
+
+
+def _render_pack_bullets(title: str, items: list[str]) -> None:
+    if not items:
+        return
+    st.markdown(f"#### {title}")
+    for item in items:
+        st.markdown(f"- {item}")
+
+
+def render_knowledge_pack(pack: KnowledgeDecisionPack) -> None:
+    st.markdown(
+        '<div class="result-label">KNOWLEDGE DECISION PACK · EVIDENCE CHECKED</div>',
+        unsafe_allow_html=True,
+    )
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Evidence coverage", f"{pack.evidence_coverage:.0%}")
+    metric_columns[1].metric("Supported claims", pack.supported_claims)
+    metric_columns[2].metric("Unsupported", pack.unsupported_claims)
+    metric_columns[3].metric("Sources", len(pack.documents))
+
+    if pack.generation_note:
+        render_notice(pack.generation_note, "warning")
+
+    with st.container(border=True):
+        st.markdown("#### Decision")
+        st.write(pack.decision or "Not provided.")
+        if pack.confirmed_intent:
+            st.caption(f"PS-6 confirmed intent: {pack.confirmed_intent}")
+
+    st.markdown("#### Evidence audit")
+    if pack.key_claims:
+        rows = [
+            {
+                "Claim": claim.claim,
+                "Source": claim.document,
+                "Page": claim.page,
+                "Status": claim.status,
+                "Quote": claim.quote,
+                "Check": claim.reason,
+            }
+            for claim in pack.key_claims
+        ]
+        render_data_table(rows)
+    else:
+        st.caption(
+            "No citations were returned, so no claims were auto-verified. "
+            "Treat the brief as unverified until a page-level check is added."
+        )
+
+    if "Executive summary" in pack.sections and pack.executive_summary:
+        st.markdown("#### Executive summary")
+        st.markdown(pack.executive_summary)
+
+    if "Key concepts" in pack.sections and pack.key_concepts:
+        st.markdown("#### Key concepts")
+        for concept in pack.key_concepts:
+            st.markdown(f"- **{concept['name']}**: {concept['explanation']}")
+
+    if "Concept relationships" in pack.sections:
+        _render_pack_bullets("Concept relationships", pack.concept_relationships)
+    if "Important findings" in pack.sections:
+        _render_pack_bullets("Important findings", pack.important_findings)
+    if "Research questions" in pack.sections:
+        _render_pack_bullets("Research questions", pack.research_questions)
+    if "Plain-language explanation" in pack.sections and pack.plain_language:
+        st.markdown("#### Plain-language explanation")
+        st.markdown(pack.plain_language)
+    if "Remaining uncertainties" in pack.sections:
+        _render_pack_bullets("Remaining uncertainties", pack.remaining_uncertainties)
+
+    _render_pack_bullets("Recommended actions", pack.recommended_actions)
+
+    with st.expander("Source map"):
+        for document in pack.documents:
+            st.markdown(
+                f"**{document.name}** · {document.page_count} page(s)"
+            )
+            st.caption(
+                ", ".join(
+                    f"page {page.page}: {len(page.text)} characters"
+                    for page in document.pages
+                )
+            )
+
+    download_col, markdown_col = st.columns(2)
+    with download_col:
+        st.download_button(
+            "Download decision pack (JSON)",
+            data=json.dumps(pack.to_dict(), indent=2),
+            file_name="knowledge_decision_pack.json",
+            mime="application/json",
+            width="stretch",
+        )
+    with markdown_col:
+        st.download_button(
+            "Download decision pack (Markdown)",
+            data=knowledge_pack_to_markdown(pack),
+            file_name="knowledge_decision_pack.md",
+            mime="text/markdown",
+            width="stretch",
+        )
+
+
 def render_knowledge_workspace(
     engine: AmbiguityFirewallEngine,
     connected: bool,
@@ -1919,10 +2247,24 @@ def render_knowledge_workspace(
             st.rerun()
 
     with st.form("knowledge_form"):
-        uploaded_file = st.file_uploader(
-            "Upload source text (optional)",
-            type=("txt", "md"),
-            help="Plain-text and Markdown files are supported; no document parser is required.",
+        knowledge_request = st.text_area(
+            "What should the knowledge workspace do?",
+            value="Analyze this source and produce a grounded knowledge brief.",
+            height=90,
+            help=(
+                "PS-6 checks this instruction before any analysis runs. Ambiguous "
+                "requests are paused until you confirm the intended meaning."
+            ),
+            key="knowledge_request",
+        )
+        uploaded_files = st.file_uploader(
+            "Upload source text or PDF (optional, multiple allowed)",
+            type=("txt", "md", "pdf"),
+            accept_multiple_files=True,
+            help=(
+                "Text and Markdown are always supported. PDF page references use the "
+                "optional pypdf package when it is installed."
+            ),
         )
         source_text = st.text_area(
             "Source material",
@@ -1957,88 +2299,49 @@ def render_knowledge_workspace(
         submitted = st.form_submit_button(
             "Analyze source material",
             type="primary",
-            use_container_width=True,
+            width="stretch",
         )
 
     if submitted:
-        if uploaded_file:
-            raw_file = uploaded_file.getvalue()
-            if len(raw_file) > 10 * 1024 * 1024:
-                render_notice("Uploaded source exceeds the 10 MB limit.", "error")
-                return
-            try:
-                uploaded_text = raw_file.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                render_notice("The uploaded file must contain UTF-8 text.", "error")
-                return
-            selected_source = uploaded_text.strip()
+        documents: list[SourceDocument] = []
+        if uploaded_files:
+            for uploaded_file in uploaded_files:
+                raw_file = uploaded_file.getvalue()
+                if len(raw_file) > 10 * 1024 * 1024:
+                    render_notice(
+                        f"Uploaded source {uploaded_file.name} exceeds the 10 MB limit.",
+                        "error",
+                    )
+                    return
+                try:
+                    documents.append(parse_source_bytes(uploaded_file.name, raw_file))
+                except KnowledgeSourceError as exc:
+                    render_notice(str(exc), "error")
+                    return
             if source_text.strip():
-                st.info("The uploaded file is used; the pasted text is not included.")
-        else:
-            selected_source = source_text.strip()
-        if not selected_source:
+                st.info("Uploaded files are used; the pasted text is not included.")
+        elif source_text.strip():
+            documents.append(parse_source_document("Pasted source", source_text))
+
+        if not documents:
             render_notice("Add source material before requesting an analysis.", "error")
         elif not analysis_options:
             render_notice("Choose at least one analysis output.", "error")
-        elif ensure_model_available(connected):
-            section_instructions = {
-                "Executive summary": (
-                    "## Executive summary\nWrite a concise, accurate summary of the source."
-                ),
-                "Key concepts": (
-                    "## Key concepts\nList important concepts and explain each briefly."
-                ),
-                "Concept relationships": (
-                    "## Concept relationships\nDescribe relationships supported by the "
-                    "source. Use `Concept A → relationship → Concept B` where useful."
-                ),
-                "Important findings": (
-                    "## Important findings\nList findings that are explicitly supported "
-                    "by the source; do not infer missing results."
-                ),
-                "Research questions": (
-                    "## Research questions\nSuggest follow-up questions motivated by the "
-                    "source, clearly labeling them as questions rather than findings."
-                ),
-                "Plain-language explanation": (
-                    "## Plain-language explanation\nExplain the source in accessible "
-                    "language without changing its meaning."
-                ),
-                "Remaining uncertainties": (
-                    "## Remaining uncertainties\nList limitations, ambiguity, or evidence "
-                    "that the source does not provide."
-                ),
-            }
-            requested_sections = "\n\n".join(
-                section_instructions[option]
-                for option in analysis_options
+        elif not knowledge_request.strip():
+            render_notice("Describe what the knowledge workspace should do.", "error")
+        else:
+            queue_knowledge_analysis(
+                engine,
+                connected,
+                knowledge_request.strip(),
+                documents,
+                list(analysis_options),
             )
-            task = (
-                "Analyze the source material below. Use only its content for factual "
-                "claims. Do not invent facts, results, citations, or relationships. "
-                "Separate source-supported findings from suggested questions. If the "
-                "source does not support a requested item, say so. Return only these "
-                "requested Markdown sections, using the headings exactly as written:\n\n"
-                f"{requested_sections}\n\nSource material:\n{selected_source}"
-            )
-            with st.spinner("Analyzing the supplied source material..."):
-                result = engine.generate_final_answer(task)
-            if result.get("ok") == "true" and result.get("answer", "").strip():
-                st.session_state.mentor_knowledge_result = result["answer"]
-            else:
-                render_notice(
-                    result.get("error", "The model returned an empty analysis."),
-                    "error",
-                )
 
-    if st.session_state.mentor_knowledge_result:
-        st.markdown('<div class="result-label">SOURCE-GROUNDED KNOWLEDGE BRIEF</div>',
-                    unsafe_allow_html=True)
-        sections = parse_knowledge_sections(st.session_state.mentor_knowledge_result)
-        for title, content in sections:
-            with st.container(border=True):
-                st.markdown(f"#### {title}")
-                st.markdown(content)
+    if st.session_state.knowledge_pending_intent:
+        render_knowledge_intent_review(engine, connected)
+    if st.session_state.knowledge_decision_pack:
+        render_knowledge_pack(st.session_state.knowledge_decision_pack)
 
 
 def render_inventory_overview(store: InventoryStore) -> None:
@@ -3266,6 +3569,265 @@ def render_reconciliation_and_audit(
         )
 
 
+def run_inventory_analysis(
+    store: InventoryStore,
+    request: str,
+    confirmed_intent: str | None = None,
+) -> InventoryDecisionPack:
+    pack = build_inventory_decision_pack(store, (confirmed_intent or request).strip())
+    st.session_state.inventory_analysis_pack = pack
+    st.session_state.inventory_analysis_pending = None
+    return pack
+
+
+def queue_inventory_analysis(
+    engine: AmbiguityFirewallEngine,
+    store: InventoryStore,
+    connected: bool,
+    request: str,
+) -> None:
+    st.session_state.inventory_analysis_pack = None
+    st.session_state.inventory_analysis_pending = None
+    request = request.strip()
+    if not request:
+        render_notice("Describe the inventory request to validate.", "error")
+        return
+    if not ensure_model_available(connected):
+        return
+
+    with st.spinner("PS-6 is checking the inventory request for ambiguity..."):
+        result = engine.detect_ambiguity(
+            request,
+            user_id="mentor_inventory_analyst",
+        )
+    if result.error:
+        render_notice(
+            f"PS-6 could not verify this request; no validation was generated. {result.error}",
+            "error",
+        )
+        return
+
+    pending = {
+        "id": uuid.uuid4().hex[:10],
+        "request": request,
+        "result": result.to_dict(),
+    }
+    if result.is_ambiguous:
+        st.session_state.inventory_analysis_pending = pending
+        return
+
+    pending["clarified"] = True
+    run_inventory_analysis(store, request, request)
+
+
+def render_inventory_analysis_intent_review(
+    engine: AmbiguityFirewallEngine,
+    store: InventoryStore,
+    connected: bool,
+) -> None:
+    pending = st.session_state.inventory_analysis_pending
+    if not pending:
+        return
+
+    result = pending["result"]
+    st.markdown(
+        '<div class="ambiguity-banner"><span class="notice-icon">!</span>'
+        '<div><b>PS-6 intent checkpoint</b>'
+        '<p>The inventory request is paused. No ledger validation has run yet.</p>'
+        "</div></div>",
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True):
+        st.markdown("**Original request**")
+        st.markdown(
+            f'<div class="request-preview">{html.escape(pending["request"])}</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("**Literal interpretation**")
+        st.write(result.get("literal_meaning", "Not available."))
+        confusing_words = result.get("confusing_words", [])
+        if confusing_words:
+            chips = "".join(
+                f'<span class="concept-chip">{html.escape(str(word))}</span>'
+                for word in confusing_words
+            )
+            st.markdown(f'<div class="chip-row">{chips}</div>', unsafe_allow_html=True)
+
+        suggestion = result.get("suggested_preference")
+        if suggestion:
+            st.info(
+                "Preference memory suggests "
+                f"“{suggestion.get('label', 'a previous choice')}” "
+                f"({suggestion.get('reason', 'past choices')}). "
+                "This is only a hint; it never replaces your confirmation."
+            )
+
+        interpretations = [
+            Interpretation(**item) for item in result.get("interpretations", [])
+        ]
+        interp_by_id = {item.id: item for item in interpretations}
+        if interpretations:
+            mode = st.radio(
+                "How would you like to clarify?",
+                ("Choose a possible meaning", "Explain it manually"),
+                horizontal=True,
+                key=f"inventory_analysis_mode_{pending['id']}",
+            )
+        else:
+            mode = "Explain it manually"
+            st.caption("No interpretations were returned. A manual clarification is available.")
+
+        if mode == "Choose a possible meaning" and interpretations:
+            selected_id = st.radio(
+                "Choose the intended meaning",
+                options=[item.id for item in interpretations],
+                format_func=lambda option_id: interp_by_id[option_id].label,
+                index=None,
+                key=f"inventory_analysis_interpretation_{pending['id']}",
+            )
+            if selected_id:
+                st.caption(interp_by_id[selected_id].description)
+            clarification = st.text_area(
+                "Add the missing details",
+                key=f"inventory_analysis_details_{pending['id']}",
+                placeholder="Specify the SKU, quantity, date, or policy you intended.",
+            )
+        else:
+            selected_id = None
+            clarification = st.text_area(
+                "Your intended meaning",
+                key=f"inventory_analysis_manual_{pending['id']}",
+                placeholder="Explain the inventory request, including SKU, quantity, and date.",
+            )
+
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
+            confirm = st.button(
+                "Confirm intent and validate",
+                type="primary",
+                width="stretch",
+                key=f"inventory_analysis_confirm_{pending['id']}",
+            )
+        with cancel_col:
+            cancel = st.button(
+                "Cancel request",
+                width="stretch",
+                key=f"inventory_analysis_cancel_{pending['id']}",
+            )
+
+        if cancel:
+            st.session_state.inventory_analysis_pending = None
+            render_notice("Inventory validation cancelled.", "warning")
+            st.rerun()
+
+        if confirm:
+            clarification = clarification.strip()
+            if not clarification:
+                render_notice("Provide the missing intent details before continuing.", "error")
+                return
+            selected = interp_by_id.get(selected_id) if selected_id else None
+            if selected_id and selected is None:
+                render_notice("That interpretation is no longer available.", "error")
+                return
+            if selected and check_interpretation_conflict(selected, clarification):
+                render_notice(
+                    "The clarification conflicts with the selected meaning. "
+                    "Choose another meaning or revise the details.",
+                    "error",
+                )
+                return
+            if not ensure_model_available(connected):
+                return
+            confirmed_intent = compose_confirmed_intent(
+                pending["request"],
+                clarification,
+                selected,
+            )
+            run_inventory_analysis(store, pending["request"], confirmed_intent)
+            st.rerun()
+
+
+def render_inventory_decision_pack(pack: InventoryDecisionPack) -> None:
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Risk", pack.risk_level.upper())
+    metric_columns[1].metric("Findings", len(pack.findings))
+    metric_columns[2].metric("Products checked", len(pack.products))
+    metric_columns[3].metric("Windows checked", len(pack.windows))
+
+    if pack.findings:
+        rows = [
+            {
+                "Severity": finding.severity.upper(),
+                "Code": finding.code,
+                "Finding": finding.message,
+            }
+            for finding in pack.findings
+        ]
+        render_data_table(rows)
+    else:
+        st.success("No ledger validation issues were found for this request.")
+
+    if pack.products:
+        st.markdown("**Products referenced by the ledger**")
+        product_rows = [
+            {
+                "Product": product.get("product_id", ""),
+                "Name": product.get("product_name", ""),
+                "Physical": product.get("physical_stock", 0),
+                "Available": product.get("available_stock", 0),
+                "Reserved": product.get("reserved_stock", 0),
+                "Registered demand": product.get("registered_demand", 0),
+            }
+            for product in pack.products
+        ]
+        render_data_table(product_rows)
+
+    if pack.recommendation:
+        st.info(pack.recommendation)
+    st.caption(
+        "Deterministic, read-only ledger check. It never changes stock and never "
+        "replaces the PS-6 confirmation above."
+    )
+
+
+def render_inventory_analysis_panel(
+    engine: AmbiguityFirewallEngine,
+    store: InventoryStore,
+    connected: bool,
+) -> None:
+    pending = st.session_state.inventory_analysis_pending
+    pack = st.session_state.inventory_analysis_pack
+    with st.expander(
+        "Inventory decision pack · validate a request before acting",
+        expanded=bool(pending or pack),
+    ):
+        st.caption(
+            "PS-6 checks the instruction first. The ledger then verifies product IDs, "
+            "quantities, stock balances, dates, and allocation policies."
+        )
+        with st.form("inventory_analysis_form"):
+            request = st.text_area(
+                "Inventory request",
+                placeholder=(
+                    "Example: Reserve 2 units of KB-204 for 2026-12-10 under the "
+                    "configured priority policy."
+                ),
+                key="inventory_analysis_request",
+            )
+            submitted = st.form_submit_button(
+                "Check request",
+                type="primary",
+                width="stretch",
+            )
+        if submitted:
+            queue_inventory_analysis(engine, store, connected, request)
+
+        if st.session_state.inventory_analysis_pending:
+            render_inventory_analysis_intent_review(engine, store, connected)
+        if st.session_state.inventory_analysis_pack:
+            render_inventory_decision_pack(st.session_state.inventory_analysis_pack)
+
+
 def render_inventory_workspace(
     engine: AmbiguityFirewallEngine,
     store: InventoryStore,
@@ -3293,6 +3855,7 @@ def render_inventory_workspace(
     )
     render_inventory_overview(store)
     render_inventory_intent_review(store)
+    render_inventory_analysis_panel(engine, store, connected)
 
     demand_tab, allocation_tab, recovery_tab, supply_tab, audit_tab = st.tabs(
         ("Policies & demand", "Allocation & reservations", "Recovery & customers",
@@ -3336,6 +3899,7 @@ def create_proposal(
     engine: AmbiguityFirewallEngine,
     original_request: str,
     clarified_intent: str,
+    store: InventoryStore | None = None,
 ) -> bool:
     st.session_state.mentor_proposal = None
     st.session_state.mentor_proposal_error = None
@@ -3431,7 +3995,7 @@ def create_proposal(
         )
         return False
 
-    st.session_state.mentor_proposal = {
+    proposal_record = {
         "format_version": 3,
         "request": original_request,
         "clarified_intent": clarified_intent,
@@ -3446,9 +4010,17 @@ def create_proposal(
             item.strip() for item in proposal["risks_or_uncertainties"]
         ],
         "human_approval_scope": proposal["human_approval_scope"].strip(),
+        "human_review_required": True,
         "status": "Awaiting human approval",
         "proposal_id": uuid.uuid4().hex[:8],
     }
+    if store is not None:
+        proposal_record["validation"] = validate_action_proposal(
+            proposal_record,
+            store,
+            clarified_intent,
+        ).to_dict()
+    st.session_state.mentor_proposal = proposal_record
     return True
 
 
@@ -3490,12 +4062,14 @@ def prepare_confirmed_answer(
 def prepare_action_proposal(
     engine: AmbiguityFirewallEngine,
     result: dict[str, Any],
+    store: InventoryStore | None = None,
 ) -> dict[str, Any]:
     if result["task_type"] == "action":
         created = create_proposal(
             engine,
             result["request"],
             result["confirmed_intent"],
+            store,
         )
         if not created:
             result["proposal_error"] = st.session_state.mentor_proposal_error
@@ -3516,7 +4090,7 @@ def process_confirmed_agent_request(
         confirmed_intent,
         store,
     )
-    return prepare_action_proposal(engine, result)
+    return prepare_action_proposal(engine, result, store)
 
 
 def run_confirmed_agent_request(
@@ -3534,7 +4108,7 @@ def run_confirmed_agent_request(
         )
     if result["task_type"] == "action":
         with st.spinner("Preparing a separate action proposal for human review..."):
-            result = prepare_action_proposal(engine, result)
+            result = prepare_action_proposal(engine, result, store)
     return result
 
 
@@ -3752,7 +4326,7 @@ def render_related_images(result: dict[str, Any]) -> None:
                 st.link_button("View license", license_url, use_container_width=True)
 
 
-def render_agent_result() -> None:
+def render_agent_result(store: InventoryStore | None = None) -> None:
     result = st.session_state.mentor_result
     if not result:
         return
@@ -3791,7 +4365,7 @@ def render_agent_result() -> None:
                 + result["proposal_error"],
                 "error",
             )
-        render_proposal()
+        render_proposal(store)
     else:
         st.caption(
             "This is an answer/content request; no consequential action proposal was created."
@@ -3804,12 +4378,20 @@ def render_agent_result() -> None:
             st.caption("This review history stays in the current Streamlit session.")
 
 
-def render_proposal() -> None:
+def render_proposal(store: InventoryStore | None = None) -> None:
     proposal = st.session_state.mentor_proposal
     if not proposal:
         return
 
     current_format = proposal.get("format_version") == 3
+    validation = proposal.get("validation")
+    if validation is None and store is not None and current_format:
+        validation = validate_action_proposal(
+            proposal,
+            store,
+            proposal.get("clarified_intent", ""),
+        ).to_dict()
+        proposal["validation"] = validation
     risk = proposal["risk_level"]
     status_class = "approved" if proposal["status"].startswith("Approved") else (
         "rejected" if proposal["status"].startswith("Declined") else "pending"
@@ -3874,6 +4456,29 @@ def render_proposal() -> None:
                 "Review the request, intended scope, assumptions, and risks before proceeding.",
             )
         )
+        if current_format and validation and validation.get("applicable"):
+            st.markdown("**Independent ledger validation**")
+            st.caption(validation.get("summary", ""))
+            findings = validation.get("findings", [])
+            if findings:
+                finding_rows = [
+                    {
+                        "Severity": finding.get("severity", "").upper(),
+                        "Code": finding.get("code", ""),
+                        "Finding": finding.get("message", ""),
+                    }
+                    for finding in findings
+                ]
+                render_data_table(finding_rows)
+            if validation.get("blocking"):
+                st.error(
+                    "Critical ledger findings must be resolved or explicitly acknowledged "
+                    "before this proposal can be approved."
+                )
+            elif findings:
+                st.warning("Review the non-blocking ledger findings before approval.")
+            else:
+                st.success("The proposal is consistent with the current ledger.")
         st.caption(
             "Approval records a decision in this demo only. It does not execute the "
             "proposed steps or cause an external action."
@@ -3898,12 +4503,20 @@ def render_proposal() -> None:
                 else:
                     st.rerun()
 
+            acknowledge = True
+            if validation and validation.get("blocking"):
+                acknowledge = st.checkbox(
+                    "I acknowledge the critical ledger findings and want to record "
+                    "approval anyway (demo only).",
+                    key=f"ack_validation_{proposal['proposal_id']}",
+                )
             approve_col, reject_col = st.columns(2)
             with approve_col:
                 if st.button(
                     "Approve proposal (demo only)",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
+                    disabled=not acknowledge,
                     key=f"approve_{proposal['proposal_id']}",
                 ):
                     record_proposal_decision(proposal, "approve")
@@ -3911,7 +4524,7 @@ def render_proposal() -> None:
             with reject_col:
                 if st.button(
                     "Decline proposal",
-                    use_container_width=True,
+                    width="stretch",
                     key=f"decline_{proposal['proposal_id']}",
                 ):
                     record_proposal_decision(proposal, "decline")
@@ -3970,7 +4583,7 @@ def render_human_agent_workspace(
 
     if st.session_state.mentor_pending_intent:
         render_pending_intent(engine, connected, store)
-    render_agent_result()
+    render_agent_result(store)
 
 
 def inject_styles() -> None:
