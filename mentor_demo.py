@@ -20,6 +20,16 @@ from typing import Any
 import streamlit as st
 from dotenv import load_dotenv
 
+from chat_history import (
+    DEFAULT_HISTORY_PATH,
+    archive_current_chat,
+    chat_history_label,
+    clear_chat_history as clear_agent_chat_history,
+    format_chat_timestamp,
+    load_chat_history,
+    restore_chat,
+    start_new_chat,
+)
 from engine import AmbiguityFirewallEngine, Interpretation
 from inventory_intelligence import (
     InventoryDecisionPack,
@@ -41,6 +51,7 @@ from wikimedia_images import search_wikimedia_images
 
 
 LOGGER = logging.getLogger(__name__)
+CHAT_HISTORY_PATH = DEFAULT_HISTORY_PATH
 
 load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
 
@@ -123,6 +134,10 @@ def init_state() -> None:
         "mentor_result": None,
         "mentor_images": None,
         "mentor_action_history": [],
+        "mentor_chat_history": load_chat_history(CHAT_HISTORY_PATH),
+        "mentor_chat_id": uuid.uuid4().hex,
+        "mentor_chat_reset_pending": False,
+        "mentor_restore_chat_pending": None,
         "mentor_knowledge_result": "",
         "knowledge_pending_intent": None,
         "knowledge_decision_pack": None,
@@ -494,6 +509,7 @@ def record_proposal_decision(
     )
     st.session_state.mentor_action_history = history[-50:]
     st.session_state.mentor_proposal = proposal
+    archive_current_chat(st.session_state, CHAT_HISTORY_PATH)
 
 
 def get_action_type(text: str) -> str | None:
@@ -4125,6 +4141,9 @@ def handle_new_agent_request(
     if not ensure_model_available(connected):
         return
 
+    archive_current_chat(st.session_state, CHAT_HISTORY_PATH)
+    st.session_state.mentor_chat_id = uuid.uuid4().hex
+
     st.session_state.mentor_result = None
     st.session_state.mentor_proposal = None
     st.session_state.mentor_proposal_error = None
@@ -4544,21 +4563,77 @@ def render_proposal(store: InventoryStore | None = None) -> None:
         st.rerun()
 
 
+def start_new_agent_chat() -> None:
+    start_new_chat(st.session_state, CHAT_HISTORY_PATH)
+
+
+def render_agent_history() -> None:
+    history = st.session_state.mentor_chat_history
+    with st.expander(f"Conversation history ({len(history)})", expanded=False):
+        st.caption(
+            "Saved locally in mentor_chat_history.json. Select New chat to archive "
+            "the current conversation, or open a previous one below."
+        )
+        if not history:
+            st.caption("No archived conversations yet.")
+            return
+        for entry in history:
+            details_col, open_col = st.columns([5, 1])
+            with details_col:
+                st.markdown(f"**{html.escape(chat_history_label(entry))}**")
+                meta = format_chat_timestamp(entry)
+                if entry.get("task_type"):
+                    meta += f" · {entry['task_type']}"
+                if entry.get("proposal_status"):
+                    meta += f" · {entry['proposal_status']}"
+                st.caption(meta)
+            with open_col:
+                if st.button(
+                    "Open",
+                    key=f"open_chat_{entry['id']}",
+                    width="stretch",
+                ):
+                    st.session_state.mentor_restore_chat_pending = entry["id"]
+                    st.rerun()
+        if st.button("Clear history", key="clear_agent_history", width="stretch"):
+            clear_agent_chat_history(st.session_state, CHAT_HISTORY_PATH)
+            st.rerun()
+
+
 def render_human_agent_workspace(
     engine: AmbiguityFirewallEngine,
     connected: bool,
     store: InventoryStore | None,
 ) -> None:
-    st.markdown('<div class="eyebrow">03 / HUMAN-AGENT INTERACTION</div>',
-                unsafe_allow_html=True)
-    st.markdown('<h2 class="workspace-title">Make the agent’s next step visible</h2>',
-                unsafe_allow_html=True)
-    st.markdown(
-        '<p class="workspace-copy">Get the requested answer or draft first. Consequential '
-        'actions are proposed separately with visible risk and human approval; approval '
-        'is recorded only inside this demo.</p>',
-        unsafe_allow_html=True,
-    )
+    if st.session_state.mentor_chat_reset_pending:
+        st.session_state.mentor_chat_reset_pending = False
+        start_new_agent_chat()
+    elif st.session_state.mentor_restore_chat_pending:
+        chat_id = st.session_state.mentor_restore_chat_pending
+        st.session_state.mentor_restore_chat_pending = None
+        restore_chat(st.session_state, chat_id, CHAT_HISTORY_PATH)
+
+    title_col, action_col = st.columns([5, 1])
+    with title_col:
+        st.markdown('<div class="eyebrow">03 / HUMAN-AGENT INTERACTION</div>',
+                    unsafe_allow_html=True)
+        st.markdown('<h2 class="workspace-title">Make the agent’s next step visible</h2>',
+                    unsafe_allow_html=True)
+        st.markdown(
+            '<p class="workspace-copy">Get the requested answer or draft first. Consequential '
+            'actions are proposed separately with visible risk and human approval; approval '
+            'is recorded only inside this demo.</p>',
+            unsafe_allow_html=True,
+        )
+    with action_col:
+        if st.button(
+            "New chat",
+            key="agent_new_chat",
+            icon=":material/add_comment:",
+            width="stretch",
+        ):
+            st.session_state.mentor_chat_reset_pending = True
+            st.rerun()
 
     with st.form("agent_request_form"):
         prompt = st.text_area(
@@ -4584,6 +4659,7 @@ def render_human_agent_workspace(
     if st.session_state.mentor_pending_intent:
         render_pending_intent(engine, connected, store)
     render_agent_result(store)
+    render_agent_history()
 
 
 def inject_styles() -> None:
