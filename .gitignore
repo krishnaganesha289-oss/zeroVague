@@ -2,3 +2,6 @@
 .venv/
 __pycache__/
 *.pyc
+/mentor_inventory.sqlite3
+/mentor_inventory.sqlite3-shm
+/mentor_inventory.sqlite3-wal
