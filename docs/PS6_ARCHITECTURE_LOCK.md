@@ -47,6 +47,16 @@ python -m unittest discover -v
 - preference hints never auto-confirm;
 - the original `generate_final_answer` contract and prompts.
 
+## Original PS-6 app conversation layer
+
+`app.py` gained a New Chat button, Chat History sidebar, and per-conversation
+isolation through the application-level module `ps6_chat_store.py`. Chat data
+lives in the local SQLite file `ps6_chat_history.sqlite3` (gitignored) with one
+row per conversation and one row per message; no conversation state is stored
+in `engine.py` or in `user_prefs.json`. New Chat clears only temporary
+conversation state — saved preference memory is untouched and confirmation is
+still required for every ambiguous prompt.
+
 ## Known local-model limitation
 
 The live baseline was captured with the local `gemma3:4b` model. It classified

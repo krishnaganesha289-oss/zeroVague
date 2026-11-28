@@ -9,6 +9,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict
@@ -17,6 +18,16 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from engine import AmbiguityFirewallEngine, Interpretation
+from ps6_chat_store import (
+    ChatStore,
+    DEFAULT_CHAT_DB,
+    apply_conversation_state,
+    clear_chat_widget_state,
+    clear_transient_state,
+    new_conversation_state,
+    snapshot_conversation_state,
+    title_from_messages,
+)
 
 
 load_dotenv()
@@ -30,6 +41,7 @@ st.set_page_config(
 
 ESTIMATED_TOKENS_SAVED_PER_CLARIFICATION = 500
 ESTIMATED_COMPUTE_SECONDS_SAVED_PER_CLARIFICATION = 2.0
+CHAT_DB_PATH = DEFAULT_CHAT_DB
 NAVIGATION = (
     ("Dashboard", "⌂"),
     ("AI Prompt Analyzer", "⌕"),
@@ -43,6 +55,11 @@ NAVIGATION = (
 @st.cache_resource
 def get_engine() -> AmbiguityFirewallEngine:
     return AmbiguityFirewallEngine()
+
+
+@st.cache_resource
+def get_chat_store() -> ChatStore:
+    return ChatStore(CHAT_DB_PATH)
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -106,10 +123,89 @@ def init_state() -> None:
         "pending_interpretation_choice": None,
         "selected_interpretation_details": "",
         "manual_clarification_text": "",
+        "generation_result": "",
+        "chat_id": uuid.uuid4().hex,
+        "chat_new_chat_pending": False,
+        "chat_open_pending": None,
+        "chat_clear_history_pending": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+
+
+def _current_chat_id() -> str:
+    chat_id = getattr(st.session_state, "chat_id", "")
+    if not chat_id:
+        chat_id = uuid.uuid4().hex
+        st.session_state.chat_id = chat_id
+    return str(chat_id)
+
+
+def persist_current_chat(store: ChatStore | None = None) -> None:
+    """Save the active conversation's messages and temporary state."""
+    store = store or get_chat_store()
+    chat_id = _current_chat_id()
+    messages = list(getattr(st.session_state, "messages", []))
+    state = snapshot_conversation_state(st.session_state)
+    if store.get_conversation(chat_id) is None:
+        store.create_conversation(chat_id, title_from_messages(messages), state)
+    store.save_conversation(chat_id, messages, state)
+
+
+def start_new_chat(store: ChatStore | None = None) -> str:
+    """Archive the active chat, then open a clean conversation."""
+    store = store or get_chat_store()
+    persist_current_chat(store)
+    new_id = uuid.uuid4().hex
+    st.session_state.chat_id = new_id
+    clear_transient_state(st.session_state)
+    clear_chat_widget_state(st.session_state)
+    st.session_state.chat_new_chat_pending = False
+    st.session_state.chat_open_pending = None
+    store.create_conversation(new_id, "New chat", new_conversation_state())
+    return new_id
+
+
+def open_saved_chat(chat_id: str, store: ChatStore | None = None) -> bool:
+    """Restore one saved conversation without leaking state into another."""
+    store = store or get_chat_store()
+    record = store.get_conversation(chat_id)
+    if record is None:
+        return False
+    if _current_chat_id() != chat_id:
+        persist_current_chat(store)
+    st.session_state.chat_id = chat_id
+    restored = dict(record.get("state") or {})
+    restored["messages"] = record["messages"]
+    apply_conversation_state(st.session_state, restored)
+    clear_chat_widget_state(st.session_state)
+    st.session_state.chat_open_pending = None
+    st.session_state.chat_new_chat_pending = False
+    return True
+
+
+def clear_chat_history(store: ChatStore | None = None) -> None:
+    """Delete saved chats and start one fresh conversation."""
+    store = store or get_chat_store()
+    store.clear_all()
+    new_id = uuid.uuid4().hex
+    st.session_state.chat_id = new_id
+    clear_transient_state(st.session_state)
+    clear_chat_widget_state(st.session_state)
+    st.session_state.chat_clear_history_pending = False
+
+
+def handle_chat_navigation() -> None:
+    """Apply sidebar chat actions before any widget is instantiated."""
+    store = get_chat_store()
+    if getattr(st.session_state, "chat_new_chat_pending", False):
+        start_new_chat(store)
+    open_id = getattr(st.session_state, "chat_open_pending", None)
+    if open_id:
+        open_saved_chat(open_id, store)
+    if getattr(st.session_state, "chat_clear_history_pending", False):
+        clear_chat_history(store)
 
 
 def add_assistant_message(content: str, meta: Dict[str, Any] | None = None) -> None:
@@ -118,10 +214,12 @@ def add_assistant_message(content: str, meta: Dict[str, Any] | None = None) -> N
         "content": content,
         "meta": meta or {},
     })
+    persist_current_chat()
 
 
 def add_user_message(content: str) -> None:
     st.session_state.messages.append({"role": "user", "content": content})
+    persist_current_chat()
 
 
 def get_action_type(text: str) -> str | None:
@@ -237,19 +335,22 @@ def resolve_ambiguity(
         response = engine.generate_final_answer(rewritten)
 
     if response.get("ok") == "true":
-        add_assistant_message(response.get("answer", ""))
+        st.session_state.generation_result = response.get("answer", "")
+        add_assistant_message(st.session_state.generation_result)
         st.session_state.metrics["clarifications_confirmed"] += 1
         st.session_state.metrics["tokens_saved"] += ESTIMATED_TOKENS_SAVED_PER_CLARIFICATION
         st.session_state.metrics["compute_seconds_saved"] += (
             ESTIMATED_COMPUTE_SECONDS_SAVED_PER_CLARIFICATION
         )
     else:
+        st.session_state.generation_result = response.get("error", "Unknown error.")
         add_assistant_message(
             "I couldn't generate the final answer.\n\n"
-            f"{response.get('error', 'Unknown error.')}\n\n"
+            f"{st.session_state.generation_result}\n\n"
             "Check your model settings and try again."
         )
     st.session_state.pending_ambiguity = None
+    persist_current_chat()
 
 
 def handle_new_prompt(engine: AmbiguityFirewallEngine, prompt: str) -> None:
@@ -288,11 +389,13 @@ def handle_new_prompt(engine: AmbiguityFirewallEngine, prompt: str) -> None:
     with st.spinner("Generating your answer..."):
         response = engine.generate_final_answer(prompt)
     if response.get("ok") == "true":
-        add_assistant_message(response.get("answer", ""))
+        st.session_state.generation_result = response.get("answer", "")
+        add_assistant_message(st.session_state.generation_result)
     else:
+        st.session_state.generation_result = response.get("error", "Unknown error.")
         add_assistant_message(
             "The prompt was clear, but answer generation failed.\n\n"
-            f"{response.get('error', 'Unknown error.')}"
+            f"{st.session_state.generation_result}"
         )
 
 
@@ -544,10 +647,52 @@ def render_sidebar(engine: AmbiguityFirewallEngine) -> None:
                 f"{icon}   {label}",
                 key=f"nav_{label}",
                 type="primary" if is_active else "secondary",
-                use_container_width=True,
+                width="stretch",
                 disabled=pending and label != "AI Prompt Analyzer",
             ):
                 st.session_state.active_page = label
+                st.rerun()
+
+        st.markdown('<div class="sidebar-label">CONVERSATION</div>', unsafe_allow_html=True)
+        if st.button(
+            ":material/add_comment:   + New Chat",
+            key="new_chat_button",
+            width="stretch",
+        ):
+            st.session_state.chat_new_chat_pending = True
+            st.rerun()
+
+        with st.expander("Chat History", expanded=False):
+            conversations = get_chat_store().list_conversations()
+            if not conversations:
+                st.caption("No saved conversations yet.")
+            for conversation in conversations:
+                title = conversation.get("title") or "New chat"
+                count = int(conversation.get("message_count") or 0)
+                updated = conversation.get("updated_at", "")[:16].replace("T", " ")
+                is_current = conversation["id"] == _current_chat_id()
+                with st.container(border=True):
+                    st.markdown(f"**{html.escape(title)}**")
+                    st.caption(
+                        f"{count} messages"
+                        + (f" · {html.escape(updated)}" if updated else "")
+                        + (" · active" if is_current else "")
+                    )
+                    if st.button(
+                        "Open" if not is_current else "Reopen",
+                        key=f"open_saved_{conversation['id']}",
+                        width="stretch",
+                        disabled=is_current,
+                    ):
+                        st.session_state.chat_open_pending = conversation["id"]
+                        st.rerun()
+            if st.button(
+                "Clear chat history",
+                key="clear_history_button",
+                type="secondary",
+                width="stretch",
+            ):
+                st.session_state.chat_clear_history_pending = True
                 st.rerun()
 
         st.markdown('<div class="sidebar-spacer"></div>', unsafe_allow_html=True)
@@ -563,7 +708,7 @@ def render_sidebar(engine: AmbiguityFirewallEngine) -> None:
             unsafe_allow_html=True,
         )
         st.markdown('<div class="sidebar-label settings-label">SETTINGS</div>', unsafe_allow_html=True)
-        if st.button("⚙   Open preferences", key="sidebar_settings", use_container_width=True):
+        if st.button("⚙   Open preferences", key="sidebar_settings", width="stretch"):
             st.session_state.active_page = "User Preferences"
             st.rerun()
 
@@ -579,8 +724,14 @@ def render_message_history() -> None:
             unsafe_allow_html=True,
         )
         return
+    st.caption(f"Active chat · {title_from_messages(st.session_state.messages)}")
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
+            meta = message.get("meta") or {}
+            if meta.get("type") == "ambiguity_detected":
+                st.caption(":orange[Ambiguity detected · confirmation required]")
+            elif meta.get("type") == "rewrite":
+                st.caption(":violet[Confirmed intent]")
             st.markdown(message["content"])
 
 
@@ -691,6 +842,7 @@ def render_analyzer(engine: AmbiguityFirewallEngine) -> None:
     if st.session_state.pending_ambiguity:
         render_pending_ambiguity(engine)
     else:
+        st.caption(":green[PS-6 clarity active] · Every prompt is checked before generation.")
         render_message_history()
 
     if st.session_state.pending_ambiguity:
@@ -703,6 +855,7 @@ def render_analyzer(engine: AmbiguityFirewallEngine) -> None:
         prompt = st.chat_input(
             "Ask anything — zeroVague checks intent before generation",
             key="prompt_chat_input",
+            submit_mode="disable",
         )
         if prompt:
             handle_new_prompt(engine, prompt)
@@ -1252,6 +1405,7 @@ def inject_styles() -> None:
 
 def main() -> None:
     init_state()
+    handle_chat_navigation()
     engine = get_engine()
     inject_styles()
     render_sidebar(engine)

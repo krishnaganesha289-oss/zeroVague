@@ -6,3 +6,6 @@ __pycache__/
 /mentor_inventory.sqlite3-shm
 /mentor_inventory.sqlite3-wal
 /mentor_chat_history.json
+/ps6_chat_history.sqlite3
+/ps6_chat_history.sqlite3-shm
+/ps6_chat_history.sqlite3-wal
