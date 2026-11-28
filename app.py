@@ -17,7 +17,7 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from engine import AmbiguityFirewallEngine, Interpretation
-from knowledge_intelligence import (
+from document_knowledge import (
     ContextLengthError,
     DocumentProcessingError,
     KnowledgeAnalysisError,

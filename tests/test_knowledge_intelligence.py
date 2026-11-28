@@ -6,7 +6,7 @@ from unittest.mock import patch
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from knowledge_intelligence import (
+from document_knowledge import (
     ContextLengthError,
     KnowledgeConfig,
     NoExtractableTextError,
@@ -203,7 +203,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
 
         image_only = PDFSource("scan.pdf", b"image-only-pdf")
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             return_value=FakeReader([None, None]),
         ):
             with self.assertRaisesRegex(NoExtractableTextError, "OCR"):
@@ -247,7 +247,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
         client = FakeClient()
 
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             side_effect=lambda stream, strict=False: FakeReader(pages[stream.getvalue()]),
         ):
             report = analyze_knowledge(
@@ -273,7 +273,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
         long_text = "".join(f"<{index:05d}>" for index in range(1000))
         client = FakeClient(context_threshold=500)
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             return_value=FakeReader([long_text]),
         ):
             report = analyze_knowledge(
@@ -301,7 +301,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
         source = PDFSource("too-large.pdf", b"too-large")
         client = FakeClient(always_context_error=True)
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             return_value=FakeReader(["B" * 650]),
         ):
             with self.assertRaises(ContextLengthError) as raised:
@@ -322,7 +322,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
 
         source = PDFSource("source.pdf", b"source")
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             return_value=FakeReader(["some source text"]),
         ):
             with self.assertRaises(OllamaUnavailableError):
@@ -337,7 +337,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
         source = PDFSource("source.pdf", b"source")
         client = FakeClient(return_uncited=True)
         with patch(
-            "knowledge_intelligence.PdfReader",
+            "document_knowledge.PdfReader",
             return_value=FakeReader(["The source says something specific."]),
         ):
             report = analyze_knowledge(
@@ -351,7 +351,7 @@ class KnowledgeIntelligenceTests(unittest.TestCase):
         self.assertIn("candidate finding(s) were excluded", report)
 
     def test_missing_pdf_fails_before_model_call(self):
-        from knowledge_intelligence import DocumentProcessingError
+        from document_knowledge import DocumentProcessingError
 
         client = FakeClient()
         with self.assertRaisesRegex(DocumentProcessingError, "at least one PDF"):
