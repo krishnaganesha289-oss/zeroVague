@@ -17,6 +17,15 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from engine import AmbiguityFirewallEngine, Interpretation
+from knowledge_intelligence import (
+    ContextLengthError,
+    DocumentProcessingError,
+    KnowledgeAnalysisError,
+    OllamaUnavailableError,
+    PDFSource,
+    ProgressUpdate,
+    analyze_knowledge,
+)
 
 
 load_dotenv()
@@ -33,6 +42,7 @@ ESTIMATED_COMPUTE_SECONDS_SAVED_PER_CLARIFICATION = 2.0
 NAVIGATION = (
     ("Dashboard", "⌂"),
     ("AI Prompt Analyzer", "⌕"),
+    ("Knowledge Intelligence", "▤"),
     ("Detection History", "◷"),
     ("User Preferences", "◎"),
     ("Model Configuration", "◈"),
@@ -106,6 +116,9 @@ def init_state() -> None:
         "pending_interpretation_choice": None,
         "selected_interpretation_details": "",
         "manual_clarification_text": "",
+        "pending_knowledge": None,
+        "knowledge_upload_version": 0,
+        "knowledge_report": "",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -233,6 +246,17 @@ def resolve_ambiguity(
     )
 
     render_feedback("Intent confirmed. Generating your response.", "success")
+    knowledge_task = pending.get("knowledge_task")
+    if knowledge_task:
+        knowledge_task["intent"] = rewritten
+        knowledge_task["confirmed_intent"] = True
+        knowledge_task["last_error"] = ""
+        knowledge_task["failed_stage"] = ""
+        st.session_state.pending_knowledge = knowledge_task
+        st.session_state.knowledge_report = ""
+        _run_knowledge_analysis(knowledge_task, engine)
+        st.session_state.pending_ambiguity = None
+        return
     with st.spinner("Generating your confirmed answer..."):
         response = engine.generate_final_answer(rewritten)
 
@@ -252,10 +276,26 @@ def resolve_ambiguity(
     st.session_state.pending_ambiguity = None
 
 
-def handle_new_prompt(engine: AmbiguityFirewallEngine, prompt: str) -> None:
+def handle_new_prompt(
+    engine: AmbiguityFirewallEngine,
+    prompt: str,
+    documents: list[PDFSource] | None = None,
+) -> None:
     prompt = prompt.strip()
     if not prompt:
         return
+
+    knowledge_task = None
+    if documents:
+        knowledge_task = {
+            "documents": documents,
+            "request": prompt,
+            "intent": prompt,
+            "confirmed_intent": False,
+            "last_error": "",
+            "failed_stage": "",
+        }
+        st.session_state.knowledge_report = ""
 
     add_user_message(prompt)
     with st.spinner("Checking your prompt for ambiguity..."):
@@ -277,12 +317,18 @@ def handle_new_prompt(engine: AmbiguityFirewallEngine, prompt: str) -> None:
             "result": result.to_dict(),
             "manual_text": "",
             "selected_interpretation_id": None,
+            "knowledge_task": knowledge_task,
         }
         add_assistant_message(
             "I found more than one plausible meaning. Choose the intent you meant "
             "and confirm the missing details before I continue.",
             meta={"type": "ambiguity_detected"},
         )
+        return
+
+    if knowledge_task:
+        st.session_state.pending_knowledge = knowledge_task
+        _run_knowledge_analysis(knowledge_task, engine)
         return
 
     with st.spinner("Generating your answer..."):
@@ -296,6 +342,98 @@ def handle_new_prompt(engine: AmbiguityFirewallEngine, prompt: str) -> None:
         )
 
 
+def _run_knowledge_analysis(
+    task: dict[str, Any],
+    engine: AmbiguityFirewallEngine,
+) -> bool:
+    labels = {
+        "extracting_pdf": "Extracting PDF",
+        "reading_pages": "Reading source pages",
+        "splitting_document": "Splitting document into chunks",
+        "analyzing_chunks": "Analyzing chunks",
+        "consolidating_findings": "Consolidating findings",
+        "generating_report": "Generating final report",
+    }
+    progress_bar = st.progress(0.0, text="Extracting PDF")
+    progress_detail = st.empty()
+
+    def update_progress(update: ProgressUpdate) -> None:
+        label = labels.get(update.stage, update.stage.replace("_", " ").title())
+        fraction = update.current / update.total if update.total else 0.0
+        if update.detail.startswith("Report complete"):
+            task["progress_summary"] = update.detail
+        progress_bar.progress(
+            min(1.0, max(0.0, fraction)),
+            text=label,
+        )
+        progress_detail.caption(update.detail)
+
+    try:
+        report = analyze_knowledge(
+            task["documents"],
+            task["intent"],
+            engine.llm,
+            on_progress=update_progress,
+        )
+    except OllamaUnavailableError as exc:
+        task["last_error"] = str(exc)
+        task["failed_stage"] = exc.stage
+        add_assistant_message(
+            f"Ollama connection error during {exc.stage.replace('_', ' ')}.\n\n"
+            f"{exc}\n\nYour PDF sources and confirmed intent are saved. Retry when Ollama is available."
+        )
+        render_feedback("Ollama is unavailable. Your source and intent are saved for retry.", "error")
+        return False
+    except ContextLengthError as exc:
+        task["last_error"] = str(exc)
+        task["failed_stage"] = exc.stage
+        add_assistant_message(
+            f"Context-length error during {exc.stage.replace('_', ' ')}.\n\n"
+            f"{exc}\n\nYour PDF sources and confirmed intent are saved for retry."
+        )
+        render_feedback("The model context limit was reached. Your source and intent are saved.", "error")
+        return False
+    except KnowledgeAnalysisError as exc:
+        task["last_error"] = str(exc)
+        task["failed_stage"] = exc.stage
+        add_assistant_message(
+            f"Knowledge analysis failed during {exc.stage.replace('_', ' ')}.\n\n"
+            f"{exc}\n\nYour PDF sources and confirmed intent are saved for retry."
+        )
+        render_feedback(
+            f"Knowledge analysis failed during {exc.stage.replace('_', ' ')}. "
+            "Your source and intent are saved.",
+            "error",
+        )
+        return False
+    except DocumentProcessingError as exc:
+        task["last_error"] = str(exc)
+        task["failed_stage"] = exc.stage
+        add_assistant_message(
+            f"Document processing failed during {exc.stage.replace('_', ' ')}.\n\n"
+            f"{exc}\n\nYour PDF sources and confirmed intent are saved for retry."
+        )
+        render_feedback(
+            f"Document processing failed during {exc.stage.replace('_', ' ')}. "
+            "Your source and intent are saved.",
+            "error",
+        )
+        return False
+
+    st.session_state.pending_knowledge = None
+    st.session_state.knowledge_report = report
+    st.session_state.knowledge_upload_version += 1
+    add_assistant_message(report, meta={"type": "knowledge_brief"})
+    progress_bar.progress(1.0, text="Knowledge brief complete")
+    progress_detail.caption(
+        task.get(
+            "progress_summary",
+            "All source pages and document chunks were processed.",
+        )
+    )
+    return True
+
+
 def render_pending_ambiguity(engine: AmbiguityFirewallEngine) -> None:
     pending = st.session_state.pending_ambiguity
     if not pending:
@@ -305,6 +443,7 @@ def render_pending_ambiguity(engine: AmbiguityFirewallEngine) -> None:
     interpretations = result.get("interpretations", [])
     confusing_words = result.get("confusing_words", [])
     suggestion = result.get("suggested_preference")
+    knowledge_task = pending.get("knowledge_task")
     st.markdown(
         '<div class="section-eyebrow">INTENT REVIEW</div>'
         '<h2 class="section-title">Confirm what you meant</h2>'
@@ -325,6 +464,14 @@ def render_pending_ambiguity(engine: AmbiguityFirewallEngine) -> None:
             + "</div>",
             unsafe_allow_html=True,
         )
+        if knowledge_task:
+            filenames = ", ".join(
+                source.filename for source in knowledge_task["documents"]
+            )
+            st.info(
+                f"PDF sources saved for after confirmation: {filenames}. "
+                "Only your task request was sent to the intent checkpoint."
+            )
         st.markdown("**Literal reading**")
         st.write(result.get("literal_meaning", "Not available."))
         if confusing_words:
@@ -692,6 +839,8 @@ def render_analyzer(engine: AmbiguityFirewallEngine) -> None:
         render_pending_ambiguity(engine)
     else:
         render_message_history()
+        if st.session_state.pending_knowledge:
+            render_pending_knowledge(engine)
 
     if st.session_state.pending_ambiguity:
         st.markdown(
@@ -707,6 +856,88 @@ def render_analyzer(engine: AmbiguityFirewallEngine) -> None:
         if prompt:
             handle_new_prompt(engine, prompt)
             st.rerun()
+
+
+def render_pending_knowledge(engine: AmbiguityFirewallEngine) -> None:
+    task = st.session_state.pending_knowledge
+    if not task:
+        return
+    filenames = ", ".join(source.filename for source in task["documents"])
+    with st.container(border=True):
+        st.markdown("#### Knowledge analysis needs attention")
+        st.caption(
+            f"Saved sources: {filenames}. "
+            f"Confirmed task: {task['intent']}"
+        )
+        if task.get("last_error"):
+            st.error(task["last_error"])
+        if st.button(
+            "Retry knowledge analysis",
+            type="primary",
+            key="retry_knowledge_analysis",
+        ):
+            if _run_knowledge_analysis(task, engine):
+                st.rerun()
+
+
+def render_knowledge_workspace(engine: AmbiguityFirewallEngine) -> None:
+    st.markdown('<div class="section-eyebrow">SOURCE ANALYSIS</div>', unsafe_allow_html=True)
+    st.markdown('<h1 class="page-title">Knowledge Intelligence</h1>', unsafe_allow_html=True)
+    st.markdown(
+        '<p class="page-subtitle">Analyze PDF sources in bounded chunks. '
+        'Ambiguous task requests still pause for your interpretation and confirmation.</p>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Chunk sizing and overlap can be tuned with "
+        "`ZERO_VAGUE_CHUNK_SIZE_CHARS` and `ZERO_VAGUE_CHUNK_OVERLAP_CHARS`. "
+        "The default input budget reserves context for instructions and the model reply."
+    )
+    with st.form("knowledge_request_form"):
+        request = st.text_area(
+            "What should I learn from these documents?",
+            key="knowledge_request_text",
+            placeholder="For example, explain the core concepts and compare the methods.",
+        )
+        uploads = st.file_uploader(
+            "PDF sources",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key=f"knowledge_pdf_uploads_{st.session_state.knowledge_upload_version}",
+            help="Upload one or more PDFs. Image-only files need OCR, which is not enabled.",
+        )
+        submitted = st.form_submit_button(
+            "Analyze sources",
+            type="primary",
+        )
+
+    if submitted:
+        if st.session_state.pending_knowledge:
+            render_feedback(
+                "Retry the saved analysis before starting another request. "
+                "Its PDF sources and confirmed intent are retained.",
+                "warning",
+            )
+        elif not request.strip():
+            render_feedback("Enter a task request before starting analysis.", "error")
+        else:
+            request = request.strip()
+            documents = [
+                PDFSource(filename=upload.name, content=upload.getvalue())
+                for upload in (uploads or [])
+            ]
+            st.session_state.knowledge_report = ""
+            handle_new_prompt(engine, request, documents=documents)
+            if st.session_state.pending_ambiguity:
+                st.session_state.active_page = "AI Prompt Analyzer"
+                st.rerun()
+
+    if st.session_state.pending_knowledge:
+        render_pending_knowledge(engine)
+    elif st.session_state.knowledge_report:
+        st.markdown(st.session_state.knowledge_report)
+    elif not st.session_state.pending_ambiguity:
+        render_message_history()
 
 
 def render_history() -> None:
@@ -1273,6 +1504,8 @@ def main() -> None:
         render_dashboard(engine)
     elif page == "AI Prompt Analyzer":
         render_analyzer(engine)
+    elif page == "Knowledge Intelligence":
+        render_knowledge_workspace(engine)
     elif page == "Detection History":
         render_history()
     elif page == "User Preferences":
